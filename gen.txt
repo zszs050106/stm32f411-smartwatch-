@@ -1,0 +1,10 @@
+# ===== STM32CubeMX 自动化生成脚本（第二版）=====
+# 思路：加载现成的 .ioc 配置，然后直接生成代码
+
+# 1. 加载配置文件
+config load C:\Users\lenovo\Desktop\F411_LCD_HAL\F411_LCD_HAL.ioc
+
+# 2. 生成工程代码
+project generate
+
+exit

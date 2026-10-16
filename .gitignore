@@ -1,0 +1,26 @@
+# ---------- 编译产物 ----------
+Debug/
+Release/
+*.o
+*.d
+*.elf
+*.map
+*.list
+*.bin
+*.hex
+*.su
+*.cyclo
+
+# ---------- CubeMX / IDE 临时文件 ----------
+mx.scratch
+MXTmpFiles/
+*.tmp
+*.tmp_save
+*_save
+
+# ---------- 日志 ----------
+*.log
+
+# ---------- ST 官方 HAL 驱动库 ----------
+# 体积大且不是本人代码,用 STM32CubeMX 打开 .ioc 即可重新生成
+Drivers/
