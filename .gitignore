@@ -1,0 +1,21 @@
+# 编译产物（可由源码重新生成，不入库）
+Debug/
+Release/
+*.o
+*.d
+*.elf
+*.map
+*.list
+*.su
+*.bin
+*.hex
+
+# CubeIDE / Eclipse 本地状态
+.settings/
+.metadata/
+.cache/
+
+# 系统文件
+Thumbs.db
+Desktop.ini
+.DS_Store

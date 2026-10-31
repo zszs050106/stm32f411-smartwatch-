@@ -1,0 +1,3 @@
+config load C:\Users\lenovo\Desktop\claude\STM32\F411_Watch_RTOS\F411_Watch_RTOS.ioc
+project generate
+exit
