@@ -18,6 +18,9 @@ Page_t *Page_Menu(void);
 Page_t *Page_Battery(void);
 Page_t *Page_About(void);
 Page_t *Page_Settings(void);
+Page_t *Page_TimeSet(void);
+Page_t *Page_DateSet(void);
+Page_t *Page_Stopwatch(void);
 
 #ifdef __cplusplus
 }

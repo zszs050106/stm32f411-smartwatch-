@@ -38,4 +38,16 @@ void RTC_Clock_SetTime(const RTC_Time_t *t);
   */
 uint8_t RTC_Clock_GetSource(void);
 
+/**
+  * @brief  某年某月的天数（自动处理闰年）
+  * @retval 28~31；0 表示月份非法
+  */
+uint8_t RTC_DaysInMonth(uint16_t year, uint8_t month);
+
+/**
+  * @brief  按公历算某天是星期几
+  * @retval 1 = 周一 ... 7 = 周日（与 RTC_Time_t.weekday 一致）
+  */
+uint8_t RTC_WeekdayOf(uint16_t year, uint8_t month, uint8_t day);
+
 #endif /* __RTC_CLOCK_H */

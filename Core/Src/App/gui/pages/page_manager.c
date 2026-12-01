@@ -11,7 +11,7 @@
 
 #include "cmsis_os.h"
 
-#define PAGE_STACK_MAX      4U
+#define PAGE_STACK_MAX      6U   /* 表盘→菜单→设置→时间→日期 最深 5 层 */
 #define PAGE_ANIM_TIME_MS   180U
 #define PAGE_UPDATE_PERIOD  1000U   /* on_update 的调用周期 */
 

@@ -35,6 +35,7 @@
 #include "App/bsp/eeprom/settings.h"
 #include "App/bsp/backlight/backlight.h"
 #include "App/bsp/watchdog/watchdog.h"
+#include "App/bsp/timesync/timesync.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -194,6 +195,9 @@ int main(void)
   /* 阶段 4：RTC 日历（LSE 优先，超时自动回退 LSI）与按键 */
   RTC_Clock_Init();
   Key_Init();
+  /* 串口对时：必须在 RTC_Clock_Init 之后（备份域写保护已打开）；
+     这里只开 USART1 中断，接收在调度器启动后由 TimeSync_Task_Start 打开 */
+  TimeSync_Init(&huart1);
   g_step = 7;
 
   /* 阶段 5：从 EEPROM 读用户设置，按保存的亮度点亮背光 */
@@ -228,6 +232,9 @@ int main(void)
   /* USER CODE BEGIN RTOS_THREADS */
   /* 触摸轮询任务：优先级略高于 GUI，保证 10ms 采样不被渲染拖慢 */
   Touch_Task_Start();
+
+  /* 串口对时任务：低优先级，收到完整帧才被唤醒 */
+  TimeSync_Task_Start();
   /* USER CODE END RTOS_THREADS */
 
   /* USER CODE BEGIN RTOS_EVENTS */

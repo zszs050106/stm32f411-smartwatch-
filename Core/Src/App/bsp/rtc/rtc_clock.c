@@ -9,9 +9,15 @@
   ******************************************************************************
   */
 #include "App/bsp/rtc/rtc_clock.h"
+#include "FreeRTOS.h"
+#include "task.h"
 
 /* 备份寄存器 0 里的魔术字：表示 RTC 已经配置过、时间有效 */
 #define RTC_BKP_MAGIC   0x52544331U   /* "RTC1" */
+
+/* 等 RTC 进入初始化模式的上限（毫秒）。正常约 2 个 RTCCLK 周期（61us），
+   这里给足余量，只用来防止时钟异常时死等 */
+#define RTC_INIT_WAIT_MS   100U
 
 /* 起振等待上限，单位毫秒。
    32.768kHz 晶振典型起振时间 0.5~1.5 秒，给 1.5 秒余量；
@@ -27,6 +33,53 @@ static uint8_t s_rtc_source = 0U;   /* 0 = LSE，1 = LSI */
 static uint32_t RTC_ToBcd(uint8_t val)
 {
     return ((uint32_t)(val / 10U) << 4) | (uint32_t)(val % 10U);
+}
+
+/* --------------------------------------------------------------------------
+ * 日期工具（触摸调时、串口对时共用）
+ * -------------------------------------------------------------------------- */
+uint8_t RTC_DaysInMonth(uint16_t year, uint8_t month)
+{
+    static const uint8_t dm[12] = {31U, 28U, 31U, 30U, 31U, 30U,
+                                   31U, 31U, 30U, 31U, 30U, 31U};
+    uint8_t d;
+
+    if ((month < 1U) || (month > 12U))
+    {
+        return 0U;
+    }
+
+    d = dm[month - 1U];
+
+    if ((month == 2U) &&
+        ((year % 4U) == 0U) &&
+        (((year % 100U) != 0U) || ((year % 400U) == 0U)))
+    {
+        d = 29U;   /* 闰年 */
+    }
+
+    return d;
+}
+
+uint8_t RTC_WeekdayOf(uint16_t year, uint8_t month, uint8_t day)
+{
+    uint32_t y = year;
+    uint32_t m = month;
+    uint32_t h;
+
+    /* 蔡勒公式，1、2 月按上一年的 13、14 月计算 */
+    if (m < 3U)
+    {
+        m += 12U;
+        y -= 1U;
+    }
+
+    /* h: 0 = 周六, 1 = 周日, 2 = 周一 ... 6 = 周五 */
+    h = ((uint32_t)day + (13U * (m + 1U)) / 5U + y
+         + (y / 4U) - (y / 100U) + (y / 400U)) % 7U;
+
+    /* 换成 1 = 周一 ... 7 = 周日 */
+    return (uint8_t)(((h + 5U) % 7U) + 1U);
 }
 
 /* --------------------------------------------------------------------------
@@ -71,6 +124,23 @@ static void RTC_SelectClock(void)
 }
 
 /* --------------------------------------------------------------------------
+ * 绕过影子寄存器（BYPSHAD）
+ *
+ * 默认情况下 APB1 读 TR/DR 读的是影子寄存器，写完日历寄存器后要等约
+ * 2 个 RTCCLK（LSE 下 61us）才同步过去，这段时间读回来还是旧值——
+ * 表现为"调完日期立刻读是旧的、界面一闪又变回去"。
+ * 打开 BYPSHAD 后读写都直接访问日历寄存器，没有这个延迟。
+ * 代价是跨秒读取可能读到不一致的 TR/DR，由 GetTime 的双读比较兜住。
+ * -------------------------------------------------------------------------- */
+static void RTC_SetBypassShadow(void)
+{
+    RTC->WPR = 0xCAU;
+    RTC->WPR = 0x53U;
+    RTC->CR |= RTC_CR_BYPSHAD;
+    RTC->WPR = 0xFFU;
+}
+
+/* --------------------------------------------------------------------------
  * 初始化
  * -------------------------------------------------------------------------- */
 void RTC_Clock_Init(void)
@@ -85,12 +155,14 @@ void RTC_Clock_Init(void)
     if (RTC->BKP0R == RTC_BKP_MAGIC)
     {
         __HAL_RCC_RTC_ENABLE();
+        RTC_SetBypassShadow();
         s_rtc_source = ((RCC->BDCR & RCC_BDCR_RTCSEL) == RCC_BDCR_RTCSEL_1) ? 1U : 0U;
         return;
     }
 
     RTC_SelectClock();
     __HAL_RCC_RTC_ENABLE();
+    RTC_SetBypassShadow();
 
     /* 32.768kHz 晶振：异步 127 + 同步 255 → (127+1)*(255+1) = 32768
        LSI 约 32kHz：异步 124 + 同步 255 → 125*256 = 32000，误差约 2.4% */
@@ -161,6 +233,8 @@ uint8_t RTC_Clock_GetTime(RTC_Time_t *t)
 
 void RTC_Clock_SetTime(const RTC_Time_t *t)
 {
+    uint32_t start;
+
     if (t == NULL)
     {
         return;
@@ -170,9 +244,22 @@ void RTC_Clock_SetTime(const RTC_Time_t *t)
     RTC->WPR = 0x53U;
     RTC->ISR |= RTC_ISR_INIT;
 
-    while ((RTC->ISR & RTC_ISR_INITF) == 0U)
+    /* 等 RTC 进入初始化模式；加超时，避免时钟异常时低优先级任务死等 */
+    start = HAL_GetTick();
+    while (((RTC->ISR & RTC_ISR_INITF) == 0U) &&
+           ((HAL_GetTick() - start) < RTC_INIT_WAIT_MS))
     {
     }
+
+    if ((RTC->ISR & RTC_ISR_INITF) == 0U)
+    {
+        RTC->WPR = 0xFFU;   /* 超时：放弃本次设置，保留原来的时间 */
+        return;
+    }
+
+    /* 写 TR/DR 期间屏蔽调度和中断，防止 GUI 每秒读 RTC 时读到
+       "新日期 + 旧时间"（或反过来）这种半更新的状态 */
+    taskENTER_CRITICAL();
 
     RTC->TR = (RTC_ToBcd(t->hour) << 16) |
               (RTC_ToBcd(t->minute) << 8) |
@@ -187,6 +274,11 @@ void RTC_Clock_SetTime(const RTC_Time_t *t)
     RTC->WPR = 0xFFU;
 
     RTC->BKP0R = RTC_BKP_MAGIC;
+
+    taskEXIT_CRITICAL();
+
+    /* 已通过 BYPSHAD 绕过影子寄存器（见 RTC_SetBypassShadow），
+       这里读 TR/DR 直接就是刚写入的值，不需要再等 RSF 同步。 */
 }
 
 uint8_t RTC_Clock_GetSource(void)
